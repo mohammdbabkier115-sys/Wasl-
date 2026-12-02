@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b6e6b">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg">
+<title>وصل</title>
+<style>
+:root{--bg:#f2f5f3;--card:#fff;--ink:#14262b;--muted:#566a6f;--line:#d9e2df;--primary:#0b6e6b;--pink:#fff;--soft:#e3f0ee;--accent:#d98a10;--accent-soft:#fdf0d6;--bad:#a73329;--bad-soft:#fbe4e1;--good:#25704a;--good-soft:#dff2e6}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0e1a1c;--card:#15262a;--ink:#e6efee;--muted:#9bb0b3;--line:#27393d;--primary:#3cbfb6;--pink:#06201f;--soft:#1b3236;--accent:#f0a93a;--accent-soft:#3a2d12;--bad:#ff8f84;--bad-soft:#3a1c19;--good:#7fd6a2;--good-soft:#173324}}
+*{box-sizing:border-box}html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font-family:'Segoe UI',Tahoma,system-ui,sans-serif;font-size:16px;line-height:1.7}
+.app{max-width:480px;margin:0 auto;padding:14px 14px calc(30px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:12px}
+.top{display:flex;align-items:center;justify-content:space-between}
+h1{margin:0;font-size:28px;color:var(--primary);font-weight:800}
+.who{font-size:13px;color:var(--muted)}
+.tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;background:var(--soft);padding:5px;border-radius:14px}
+.tabs button{position:relative;border:0;background:transparent;padding:10px 4px;border-radius:10px;font:inherit;font-weight:600;color:var(--muted)}
+.tabs button[aria-selected=true]{background:var(--card);color:var(--primary);box-shadow:0 1px 3px rgba(0,0,0,.15)}
+.dot{position:absolute;top:6px;left:10px;width:9px;height:9px;border-radius:50%;background:var(--accent)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:10px}
+.card h2{margin:0;font-size:18px}.card h3{margin:0;font-size:16px}
+.field{display:flex;flex-direction:column;gap:3px}
+label{font-size:14px;font-weight:600;color:var(--muted)}
+input,select{font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);width:100%}
+.ltr{direction:ltr;text-align:right}
+.btn{font:inherit;font-weight:600;border:0;border-radius:12px;padding:12px;background:var(--primary);color:var(--pink)}
+.btn.alt{background:var(--soft);color:var(--primary)}.btn.ghost{background:transparent;border:1px solid var(--line);color:var(--muted)}
+.btn:disabled{opacity:.5}
+.row{display:flex;gap:8px}.row .btn{flex:1}
+.kv{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid var(--line);padding:5px 0;font-size:15px}.kv span{color:var(--muted)}
+.code{font-size:38px;font-weight:800;letter-spacing:.3em;text-align:center;direction:ltr;background:var(--accent-soft);border:2px dashed var(--accent);border-radius:14px;padding:4px 0 4px .3em}
+.note{font-size:13px;color:var(--muted);margin:0}
+.box{background:var(--soft);border-radius:12px;padding:9px 12px;font-size:15px}.box.err{background:var(--bad-soft);color:var(--bad)}.box.ok{background:var(--good-soft);color:var(--good)}
+.badge{display:inline-block;font-size:13px;font-weight:700;background:var(--accent-soft);color:var(--accent);padding:1px 10px;border-radius:999px}
+.link{background:none;border:0;color:var(--primary);font:inherit;font-weight:600;padding:6px}
+.empty{text-align:center;color:var(--muted);padding:18px 0}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+</style>
+</head>
+<body>
+<main class="app" id="app"><p class="empty">جارٍ التحميل…</p></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+const SB_URL = 'https://gdzeqygnzhwvewotmsak.supabase.co';
+const SB_KEY = 'sb_publishable_ew-T5RCcM-11e27DhK_E8A_ZMozhtzY';
+const sizes = { small: 'صغير', medium: 'متوسط', large: 'كبير' };
+const vehicles = { walk: 'مشي', bike: 'دراجة هوائية', moto: 'دراجة نارية', car: 'سيارة' };
+const allowed = { walk: ['small'], bike: ['small'], moto: ['small', 'medium'], car: ['small', 'medium', 'large'] };
+const statusText = { ready: 'جاهز بانتظار طلب التوصيل', requested: 'نبحث عن واصل', accepted: 'واصل في الطريق للمحل', picked: 'في الطريق إلى الزبون', delivered: 'تم التسليم', rated: 'مكتمل' };
+const dists = [0.5, 1, 1.5, 2, 3, 4, 5, 7, 10];
+
+let sb = null, me = null, prof = null, tab = 'shop', orders = [], codes = {}, settings = { base: 500, per_km: 300, min_fee: 800, shop_fee: 150 };
+let msg = null, authMode = 'login', vehicle = store('vehicle') || 'moto', busy = false;
+
+function store(k, v) { try { if (v === undefined) return localStorage.getItem('wasl-' + k); localStorage.setItem('wasl-' + k, v); } catch (e) { } return null; }
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = n => Number(n || 0).toLocaleString('en-US');
+const estFee = km => Math.max(settings.min_fee, Math.ceil((settings.base + settings.per_km * km) / 100) * 100);
+const $ = id => document.getElementById(id);
+const val = id => { const e = $(id); return e ? e.value.trim() : ''; };
+const say = (t, ok) => { msg = t ? { t, ok: !!ok } : null; };
+const msgHtml = () => msg ? '<div class="box ' + (msg.ok ? 'ok' : 'err') + '" role="status">' + esc(msg.t) + '</div>' : '';
+const errText = e => {
+  const m = (e && e.message) || String(e);
+  if (/Invalid login/i.test(m)) return 'البريد أو كلمة المرور غير صحيحة.';
+  if (/already registered/i.test(m)) return 'هذا البريد مسجل من قبل. سجّل الدخول.';
+  if (/at least 6/i.test(m)) return 'كلمة المرور يجب ألا تقل عن 6 أحرف.';
+  if (/Failed to fetch|NetworkError/i.test(m)) return 'لا يوجد اتصال بالإنترنت. حاول مرة أخرى.';
+  return m;
+};
+
+async function boot() {
+  if (!window.supabase) { $('app').innerHTML = '<p class="empty">تعذر تحميل المكتبة. تأكد من الاتصال بالإنترنت ثم أعد فتح التطبيق.</p>'; return; }
+  sb = supabase.createClient(SB_URL, SB_KEY);
+  const { data } = await sb.auth.getSession();
+  if (data.session) await enter(data.session.user); else render();
+  sb.auth.onAuthStateChange((ev, s) => { if (ev === 'SIGNED_OUT') { me = null; orders = []; render(); } });
+  setInterval(() => { if (me && !document.hidden && !typing()) load(); }, 12000);
+  document.addEventListener('visibilitychange', () => { if (me && !document.hidden) load(); });
+}
+const typing = () => { const a = document.activeElement; return a && (a.tagName === 'INPUT' || a.tagName === 'SELECT'); };
+
+async function enter(user) {
+  me = user;
+  const p = await sb.from('profiles').select('*').eq('id', me.id).maybeSingle();
+  prof = p.data;
+  const st = await sb.from('settings').select('*');
+  if (st.data) st.data.forEach(r => settings[r.key] = Number(r.value));
+  sb.channel('orders-ch').on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, () => { if (!typing()) load(); }).subscribe();
+  await load();
+}
+
+async function load() {
+  const r = await sb.from('orders').select('*').order('created_at', { ascending: false }).limit(60);
+  if (r.error) { say(errText(r.error)); render(); return; }
+  orders = r.data || [];
+  const need = orders.filter(o => (o.shop_id === me.id && o.status === 'accepted') || (o.customer_id === me.id && o.status === 'picked'));
+  await Promise.all(need.map(async o => {
+    const c = await sb.rpc('get_codes', { p_id: o.id });
+    if (c.data && c.data[0]) codes[o.id] = c.data[0];
+  }));
+  render();
+}
+
+const mineShop = () => orders.filter(o => o.shop_id === me.id);
+const mineCust = () => orders.filter(o => o.customer_id === me.id);
+const offers = () => orders.filter(o => o.status === 'requested' && o.shop_id !== me.id && o.customer_id !== me.id && allowed[vehicle].includes(o.size));
+const mineCour = () => orders.filter(o => o.courier_id === me.id);
+function needs(t) {
+  if (t === 'shop') return mineShop().some(o => o.status === 'accepted');
+  if (t === 'customer') return mineCust().some(o => ['ready', 'picked', 'delivered'].includes(o.status));
+  return offers().length > 0 || mineCour().some(o => ['accepted', 'picked'].includes(o.status));
+}
+
+function authView() {
+  const reg = authMode === 'register';
+  return '<header class="top"><h1>وصل</h1></header><section class="card"><h2>' + (reg ? 'حساب جديد' : 'تسجيل الدخول') + '</h2>' + msgHtml() +
+    (reg ? '<div class="field"><label for="name">الاسم</label><input id="name" autocomplete="name"></div><div class="field"><label for="phone">رقم الهاتف</label><input id="phone" class="ltr" type="tel" autocomplete="tel"></div>' : '') +
+    '<div class="field"><label for="email">البريد الإلكتروني</label><input id="email" class="ltr" type="email" autocomplete="email"></div>' +
+    '<div class="field"><label for="pass">كلمة المرور (6 أحرف أو أكثر)</label><input id="pass" class="ltr" type="password" autocomplete="' + (reg ? 'new-password' : 'current-password') + '"></div>' +
+    '<button class="btn" data-act="' + (reg ? 'register' : 'login') + '"' + (busy ? ' disabled' : '') + '>' + (reg ? 'إنشاء الحساب' : 'دخول') + '</button>' +
+    '<button class="link" data-act="switch">' + (reg ? 'لدي حساب. تسجيل الدخول' : 'ليس لدي حساب. إنشاء حساب') + '</button>' +
+    '<p class="note">حساب واحد تستخدمه كزبون أو محل أو واصل بالتبديل بين الأقسام دون تسجيل خروج.</p></section>';
+}
+
+function card(o, body) {
+  return '<div class="card"><div class="row" style="justify-content:space-between;align-items:center"><h3>' + esc(o.shop_name) + '</h3><span class="badge">' + statusText[o.status] + '</span></div>' +
+    '<div class="kv"><span>الفاتورة</span><b>' + fmt(o.bill) + ' جنيه</b></div><div class="kv"><span>الحجم</span><b>' + sizes[o.size] + '</b></div>' + (o.fee ? '<div class="kv"><span>أجرة التوصيل</span><b>' + fmt(o.fee) + ' جنيه</b></div>' : '') + (o.area_name ? '<div class="kv"><span>التسليم</span><b>' + esc(o.area_name) + ' (' + o.km + ' كم)</b></div>' : '') + body + '</div>';
+}
+
+function shopView() {
+  const f = '<section class="card"><h2>طلب جديد جاهز للتوصيل</h2>' + msgHtml() +
+    '<div class="field"><label for="sname">اسم المحل</label><input id="sname" value="' + esc(store('shopname') || '') + '"></div>' +
+    '<div class="field"><label for="bill">قيمة الفاتورة (جنيه)</label><input id="bill" class="ltr" type="number" inputmode="numeric" min="0"></div>' +
+    '<div class="field"><label for="size">حجم الطلب</label><select id="size">' + Object.keys(sizes).map(k => '<option value="' + k + '">' + sizes[k] + '</option>').join('') + '</select></div>' +
+    '<button class="btn" data-act="createOrder"' + (busy ? ' disabled' : '') + '>تأكيد: الطلب جاهز</button>' +
+    '<p class="note">بعد التأكيد يظهر «رمز الطلب»، أعطه للزبون ليربط الطلب بحسابه. رسم وصل على المحل ' + fmt(settings.shop_fee) + ' جنيه لكل طلب توصيل (مجاني في الشهر الأول).</p></section>';
+  const list = mineShop().map(o => {
+    let b = '';
+    if (!o.customer_id) b = '<label>رمز الطلب للزبون:</label><div class="code">' + esc(o.order_code) + '</div>';
+    else if (o.status === 'accepted' && codes[o.id] && codes[o.id].pickup) b = '<div class="box ok">واصل قَبِل الطلب. اطلب منه الرمز وسلّمه الطلب.</div><label>رمز الاستلام (يقرؤه الواصل):</label><div class="code">' + esc(codes[o.id].pickup) + '</div>';
+    else if (o.status === 'ready') b = '<div class="box">بانتظار أن يطلب الزبون التوصيل.</div>';
+    return card(o, b);
+  }).join('');
+  return f + (list ? '<h2 style="margin:4px 4px 0;font-size:17px">طلبات المحل</h2>' + list : '');
+}
+
+function custView() {
+  const claim = '<section class="card"><h2>اربط طلبك بالمحل</h2>' + (tab === 'customer' ? msgHtml() : '') + '<div class="field"><label for="ocode">رمز الطلب من المحل</label><input id="ocode" class="ltr" maxlength="6" autocapitalize="characters" autocomplete="off"></div><button class="btn" data-act="claim"' + (busy ? ' disabled' : '') + '>ربط الطلب</button><p class="note">الزبون يشتري من المحل ويدفع له مباشرة. أجرة التوصيل تُدفع كاش للواصل.</p></section>';
+  const list = mineCust().map(o => {
+    let b = '';
+    if (o.status === 'ready') b = '<div class="field"><label for="area-' + o.id + '">وصف مكان التسليم</label><input id="area-' + o.id + '" placeholder="مثال: الحي الثالث، بجوار المسجد"></div><div class="field"><label for="km-' + o.id + '">المسافة التقريبية من المحل (كم)</label><select id="km-' + o.id + '" data-km="' + o.id + '">' + dists.map(d => '<option value="' + d + '">' + d + ' كم</option>').join('') + '</select></div><div class="kv"><span>الأجرة التقديرية</span><b id="est-' + o.id + '">' + fmt(estFee(dists[0])) + ' جنيه</b></div><button class="btn" data-act="request" data-id="' + o.id + '">اطلب التوصيل</button>';
+    else if (o.status === 'requested') b = '<div class="box">نبحث عن واصل. إن تأخر القبول يمكنك رفع الأجرة.</div><div class="row"><button class="btn alt" data-act="bump" data-id="' + o.id + '">ارفع 100</button><button class="btn ghost" data-act="cancel" data-id="' + o.id + '">إلغاء</button></div>';
+    else if (o.status === 'accepted') b = '<div class="box ok">قَبِل واصل طلبك وهو في الطريق إلى المحل.</div>';
+    else if (o.status === 'picked') b = '<div class="box ok">الواصل استلم طلبك.</div>' + (codes[o.id] && codes[o.id].delivery ? '<label>رمز التسليم. أعطه للواصل عند الاستلام فقط:</label><div class="code">' + esc(codes[o.id].delivery) + '</div>' : '');
+    else if (o.status === 'delivered') b = '<label>قيّم الواصل:</label><div class="row">' + [1, 2, 3, 4, 5].map(n => '<button class="btn alt" data-act="rate" data-id="' + o.id + '" data-n="' + n + '">' + n + '</button>').join('') + '</div>';
+    else b = '<div class="kv"><span>تقييمك</span><b>' + (o.rating || '-') + ' من 5</b></div>';
+    return card(o, b);
+  }).join('');
+  return claim + (list ? '<h2 style="margin:4px 4px 0;font-size:17px">طلباتي</h2>' + list : '');
+}
+
+function courView() {
+  const mine = mineCour();
+  const earned = mine.filter(o => o.status === 'delivered' || o.status === 'rated').reduce((s, o) => s + Number(o.fee || 0), 0);
+  const head = '<section class="card"><h2>وضع الواصل</h2>' + msgHtml() + '<div class="field"><label for="veh">وسيلة التنقل</label><select id="veh" data-veh="1">' + Object.keys(vehicles).map(k => '<option value="' + k + '"' + (k === vehicle ? ' selected' : '') + '>' + vehicles[k] + '</option>').join('') + '</select></div><div class="kv"><span>أرباحك (كاش من الزبائن)</span><b>' + fmt(earned) + ' جنيه</b></div></section>';
+  const act = mine.filter(o => ['accepted', 'picked'].includes(o.status)).map(o => {
+    let b;
+    if (o.status === 'accepted') b = '<div class="box ok">اذهب إلى المحل واطلب رمز الاستلام من صاحبه.</div><div class="field"><label for="pc-' + o.id + '">رمز الاستلام</label><input id="pc-' + o.id + '" class="ltr" inputmode="numeric" maxlength="4"></div><div class="row"><button class="btn" data-act="pickup" data-id="' + o.id + '">استلمت الطلب</button><button class="btn ghost" data-act="withdraw" data-id="' + o.id + '">انسحاب</button></div>';
+    else b = '<div class="box ok">اتجه إلى: ' + esc(o.area_name || '') + '</div><div class="field"><label for="dc-' + o.id + '">رمز التسليم من الزبون</label><input id="dc-' + o.id + '" class="ltr" inputmode="numeric" maxlength="4"></div><button class="btn" data-act="deliver" data-id="' + o.id + '">تم التسليم</button>';
+    return card(o, b);
+  }).join('');
+  const off = offers().map(o => card(o, '<p class="note">العنوان يظهر بعد القبول فقط.</p><button class="btn" data-act="accept" data-id="' + o.id + '">قبول الطلب</button>')).join('');
+  return head + (act ? '<h2 style="margin:4px 4px 0;font-size:17px">توصيلاتي الحالية</h2>' + act : '') +
+    '<h2 style="margin:4px 4px 0;font-size:17px">طلبات قريبة</h2>' + (off || '<p class="empty">لا طلبات مناسبة الآن. تتحدث القائمة تلقائيًا.</p>');
+}
+
+function render() {
+  if (!me) { $('app').innerHTML = authView(); return; }
+  const t = [['shop', 'المحل'], ['customer', 'الزبون'], ['courier', 'الواصل']];
+  $('app').innerHTML = '<header class="top"><h1>وصل</h1><div><span class="who">' + esc(prof ? prof.name : me.email) + '</span> <button class="link" data-act="logout">خروج</button></div></header>' +
+    '<nav class="tabs" role="tablist">' + t.map(x => '<button role="tab" aria-selected="' + (tab === x[0]) + '" data-act="tab" data-t="' + x[0] + '">' + x[1] + (needs(x[0]) && tab !== x[0] ? '<span class="dot"></span>' : '') + '</button>').join('') + '</nav>' +
+    (tab === 'shop' ? shopView() : tab === 'customer' ? custView() : courView());
+}
+
+async function run(fn) {
+  if (busy) return; busy = true; say(null);
+  try { await fn(); } catch (e) { say(errText(e)); }
+  busy = false; if (me) await load(); else render();
+}
+const chk = r => { if (r && r.error) throw r.error; return r; };
+
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  const a = b.dataset.act, id = b.dataset.id;
+  if (a === 'tab') { tab = b.dataset.t; say(null); render(); load(); }
+  else if (a === 'switch') { authMode = authMode === 'login' ? 'register' : 'login'; say(null); render(); }
+  else if (a === 'login') run(async () => { const e = val('email'), p = val('pass'); if (!e || !p) throw new Error('أدخل البريد وكلمة المرور.'); const r = chk(await sb.auth.signInWithPassword({ email: e, password: p })); await enter(r.data.user); });
+  else if (a === 'register') run(async () => {
+    const n = val('name'), ph = val('phone'), e = val('email'), p = val('pass'); if (!n || !e || !p) throw new Error('أكمل الاسم والبريد وكلمة المرور.');
+    const r = chk(await sb.auth.signUp({ email: e, password: p }));
+    if (!r.data.session) throw new Error('تم إنشاء الحساب. إن طُلب تأكيد البريد فعّله ثم سجّل الدخول.');
+    chk(await sb.from('profiles').upsert({ id: r.data.user.id, name: n, phone: ph })); await enter(r.data.user);
+  });
+  else if (a === 'logout') { sb.auth.signOut(); }
+  else if (a === 'createOrder') run(async () => {
+    const sn = val('sname'), bill = Number(val('bill')); if (!sn) throw new Error('اكتب اسم المحل.'); if (!(bill > 0)) throw new Error('أدخل قيمة الفاتورة.');
+    store('shopname', sn);
+    chk(await sb.from('orders').insert({ shop_id: me.id, shop_name: sn, bill, size: val('size') })); say('تم تسجيل الطلب. أعط رمزه للزبون.', true);
+  });
+  else if (a === 'claim') run(async () => { const c = val('ocode'); if (!c) throw new Error('أدخل رمز الطلب.'); chk(await sb.rpc('claim_order', { p_code: c })); say('تم ربط الطلب.', true); });
+  else if (a === 'request') run(async () => { const area = val('area-' + id), km = Number(val('km-' + id)); if (!area) throw new Error('اكتب وصف مكان التسليم.'); chk(await sb.rpc('request_delivery', { p_id: id, p_area: area, p_km: km })); });
+  else if (a === 'bump') run(async () => chk(await sb.rpc('bump_fee', { p_id: id })));
+  else if (a === 'cancel') run(async () => chk(await sb.rpc('cancel_request', { p_id: id })));
+  else if (a === 'accept') run(async () => { chk(await sb.rpc('accept_order', { p_id: id })); say('تم قبول الطلب.', true); });
+  else if (a === 'withdraw') run(async () => chk(await sb.rpc('withdraw_order', { p_id: id })));
+  else if (a === 'pickup') run(async () => { chk(await sb.rpc('pickup_order', { p_id: id, p_code: val('pc-' + id) })); say('تم الاستلام.', true); });
+  else if (a === 'deliver') run(async () => { chk(await sb.rpc('deliver_order', { p_id: id, p_code: val('dc-' + id) })); say('تم التسليم. استلم الأجرة كاش.', true); });
+  else if (a === 'rate') run(async () => chk(await sb.rpc('rate_order', { p_id: id, p_n: Number(b.dataset.n) })));
+});
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.dataset.veh) { vehicle = t.value; store('vehicle', vehicle); render(); }
+  if (t.dataset.km) { const el = $('est-' + t.dataset.km); if (el) el.textContent = fmt(estFee(Number(t.value))) + ' جنيه'; }
+});
+boot();
+</script>
+</body>
+  </html>
